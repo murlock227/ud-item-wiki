@@ -317,8 +317,9 @@ kbd { font-family: inherit; }
 [data-theme="dark"] .card-class, [data-theme="dark"] .card-set,
 [data-theme="dark"] .gem-characteristic { color: #d0b47c; }
 [data-theme="dark"] .chain-index, [data-theme="dark"] .ritual-arrow { color: #a9bda7; }
-[data-theme="dark"] .item-card.craft-component { background: #192429; border-color: #405057; }
-[data-theme="dark"] .item-card.craft-component:hover { background: #243137; border-color: #b49a68; }
+[data-theme="dark"] .item-card.craft-component { background: #0d1519; border-color: #2c3940; }
+[data-theme="dark"] .item-card.craft-component:hover { background: #172228; border-color: #b49a68; }
+[data-theme="dark"] .craft-component .card-icon { background: #0a1115; border-color: #39464c; }
 [data-theme="dark"] .item-dialog { background: #1c272c; border-color: #455259; }
 [data-theme="dark"] .dialog-hero { background: #172329; }
 [data-theme="dark"] .dialog-close { background: #26343a; border-color: #526067; color: #e1e6df; }
