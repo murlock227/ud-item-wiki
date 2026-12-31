@@ -1,5 +1,10 @@
 var data;
 var activeSection = "Все предметы";
+var activeArea = "items";
+var activeStatus = "all";
+var statuses = window.UD_STATUSES || [];
+var statusById = new Map(statuses.map(function(status) { return [status.id, status]; }));
+var statusesByItem = new Map();
 var activeItem = null;
 var itemById = new Map();
 var chainById = new Map();
@@ -60,6 +65,17 @@ fetch("./data/items.json").then(function(response) {
     item.sourceIndex = index;
     itemById.set(item.id, item);
   });
+  statuses.forEach(function(status) {
+    var pattern;
+    try { pattern = new RegExp(status.match, "iu"); } catch (_) { status.items = []; return; }
+    status.items = data.items.filter(function(item) {
+      return pattern.test([item.bonus, item.effect].join(" "));
+    }).map(function(item) {
+      if (!statusesByItem.has(item.id)) statusesByItem.set(item.id, []);
+      statusesByItem.get(item.id).push(status);
+      return item.id;
+    });
+  });
   data.chains.forEach(function(chain) {
     chain.items.forEach(function(id, index) {
       if (!chainById.has(id)) chainById.set(id, []);
@@ -85,9 +101,7 @@ fetch("./data/items.json").then(function(response) {
     });
   });
   readLocation();
-  drawNavigation();
-  updateSortControl();
-  renderItems();
+  refreshView();
   bindControls();
   readHash();
 }).catch(function(error) {
@@ -97,6 +111,31 @@ fetch("./data/items.json").then(function(response) {
 function drawNavigation() {
   var nav = $("#sectionNav");
   nav.replaceChildren();
+  if (activeArea === "statuses") {
+    var statusEntries = [{id:"all", name:"Все статусы"}].concat(statuses);
+    var previousGroup = "";
+    statusEntries.forEach(function(status) {
+      if (status.group && status.group !== previousGroup) {
+        nav.append(node("div", "nav-group-label", status.group));
+        previousGroup = status.group;
+      }
+      var link = node("a", "nav-link status-nav-link" + (activeStatus === status.id ? " active" : ""));
+      link.href = statusUrl(status.id);
+      link.dataset.status = status.id;
+      link.setAttribute("aria-current", activeStatus === status.id ? "page" : "false");
+      if (status.icon) {
+        var icon = document.createElement("img");
+        icon.src = iconsBase + status.icon;
+        icon.alt = "";
+        icon.className = "nav-status-icon";
+        link.append(icon);
+      } else link.append(node("span", "nav-glyph", "⌂"));
+      link.append(node("span", "", status.name));
+      if (status.id === "all") link.append(node("span", "nav-count", String(statuses.length)));
+      nav.append(link);
+    });
+    return;
+  }
   var entries = [{ name: "Все предметы", n: data.items.length }].concat(data.sections);
   entries.forEach(function(entry, index) {
     var link = node("a", "nav-link" + (activeSection === entry.name ? " active" : ""));
@@ -112,31 +151,114 @@ function drawNavigation() {
 
 function readLocation() {
   var params = new URLSearchParams(window.location.search);
+  activeArea = params.get("view") === "statuses" ? "statuses" : "items";
+  var requestedStatus = params.get("status");
+  activeStatus = statusById.has(requestedStatus) ? requestedStatus : "all";
+  activeSection = "Все предметы";
   var requested = params.get("section");
   if (requested && data.sections.some(function(section) { return section.name === requested; })) activeSection = requested;
   $("#searchInput").value = params.get("q") || "";
 }
-function syncLocation() {
+function statusUrl(id) {
+  return "?view=statuses" + (id && id !== "all" ? "&status=" + encodeURIComponent(id) : "");
+}
+function syncLocation(push) {
   if (window.location.protocol === "file:") return;
   var params = new URLSearchParams();
-  if (activeSection !== "Все предметы") params.set("section", activeSection);
+  if (activeArea === "statuses") {
+    params.set("view", "statuses");
+    if (activeStatus !== "all") params.set("status", activeStatus);
+  } else if (activeSection !== "Все предметы") params.set("section", activeSection);
   if ($("#searchInput").value.trim()) params.set("q", $("#searchInput").value.trim());
   var query = params.toString();
-  history.replaceState(null, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+  var url = window.location.pathname + (query ? "?" + query : "") + (push ? "" : window.location.hash);
+  history[push ? "pushState" : "replaceState"](null, "", url);
+}
+function refreshView() {
+  var isStatus = activeArea === "statuses";
+  document.querySelectorAll(".area-tab").forEach(function(tab) {
+    var active = tab.dataset.area === activeArea;
+    tab.classList.toggle("active", active);
+    if (active) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  });
+  $("#sideHeading").textContent = isStatus ? "СТАТУСЫ" : "БИБЛИОТЕКА";
+  $("#sidebar").setAttribute("aria-label", isStatus ? "Список статусов" : "Разделы предметов");
+  $("#sideFootText").textContent = isStatus ? "Выбери статус, чтобы увидеть его действие и связанные предметы." : "Поиск по названию, бонусам и способностям";
+  $("#introTitle").replaceChildren();
+  if (isStatus) {
+    $("#introTitle").append("Справочник", document.createElement("br"), node("em", "", "статусов"));
+    $("#introText").textContent = "Действие статусов, их взаимодействия и связанные предметы.";
+  } else {
+    $("#introTitle").append("Атлас", document.createElement("br"), node("em", "", "предметовdd"));
+    $("#introText").textContent = "Бонусы, способности и пути улучшения собраны в одном месте.";
+  }
+  $("#catalogLabel").textContent = isStatus ? "СПРАВОЧНИК" : "КАТАЛОГ";
+  $("#searchInput").placeholder = isStatus ? (activeStatus === "all" ? "Название, действие…" : "Связанные предметы…") : "Название, эффект, бонус…";
+  $("#searchInput").setAttribute("aria-label", isStatus ? "Поиск в разделе статусов" : "Поиск по предметам");
+  drawNavigation();
+  updateSortControl();
+  renderItems();
+}
+function goToArea(area) {
+  if (activeArea === area) return;
+  closeDialog();
+  activeArea = area;
+  activeStatus = "all";
+  $("#searchInput").value = "";
+  refreshView();
+  syncLocation(true);
+  closeMenu();
+}
+function goToStatus(id) {
+  if (id !== "all" && !statusById.has(id)) return;
+  closeDialog();
+  activeArea = "statuses";
+  activeStatus = id;
+  $("#searchInput").value = "";
+  refreshView();
+  syncLocation(true);
+  closeMenu();
 }
 function bindControls() {
   $("#searchInput").addEventListener("input", function() { renderItems(); syncLocation(); });
   $("#sortSelect").addEventListener("change", renderItems);
   $("#sectionNav").addEventListener("click", function(event) {
+    var statusLink = event.target.closest("[data-status]");
+    if (statusLink) {
+      event.preventDefault();
+      goToStatus(statusLink.dataset.status);
+      return;
+    }
     var link = event.target.closest("[data-section]");
     if (!link) return;
     event.preventDefault();
     activeSection = link.dataset.section;
-    drawNavigation();
-    updateSortControl();
-    renderItems();
-    syncLocation();
+    $("#searchInput").value = "";
+    refreshView();
+    syncLocation(true);
     closeMenu();
+  });
+  $(".topbar").addEventListener("click", function(event) {
+    var link = event.target.closest("[data-area]");
+    if (!link) return;
+    event.preventDefault();
+    goToArea(link.dataset.area);
+  });
+  $("#itemGrid").addEventListener("click", function(event) {
+    var statusLink = event.target.closest("[data-status]");
+    if (statusLink) {
+      event.preventDefault();
+      goToStatus(statusLink.dataset.status);
+      return;
+    }
+    var toggle = event.target.closest("[data-expand]");
+    if (!toggle) return;
+    var panel = document.getElementById("relations-" + toggle.dataset.expand);
+    if (!panel) return;
+    var open = toggle.getAttribute("aria-expanded") !== "true";
+    toggle.setAttribute("aria-expanded", String(open));
+    panel.hidden = !open;
   });
   $("#clearSearch").addEventListener("click", clearSearch);
   $("#emptyReset").addEventListener("click", clearSearch);
@@ -147,10 +269,21 @@ function bindControls() {
     if (event.target === $("#itemDialog")) closeDialog();
   });
   $("#dialogContent").addEventListener("click", function(event) {
+    var statusLink = event.target.closest("[data-status]");
+    if (statusLink) {
+      event.preventDefault();
+      goToStatus(statusLink.dataset.status);
+      return;
+    }
     var button = event.target.closest("[data-open-item]");
     if (button) showItem(button.dataset.openItem, true);
   });
   window.addEventListener("hashchange", readHash);
+  window.addEventListener("popstate", function() {
+    readLocation();
+    refreshView();
+    readHash();
+  });
   window.addEventListener("keydown", function(event) {
     if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
       event.preventDefault();
@@ -194,7 +327,7 @@ function results() {
   return found;
 }
 function updateSortControl() {
-  var enabled = sortableSections.has(activeSection);
+  var enabled = activeArea === "items" && sortableSections.has(activeSection);
   $("#sortWrap").hidden = !enabled;
   if (enabled && !["rarity-desc", "rarity-asc"].includes($("#sortSelect").value)) {
     $("#sortSelect").value = "rarity-asc";
@@ -228,8 +361,13 @@ function rarityRank(item) {
 }
 function renderItems() {
   if (!data) return;
+  if (activeArea === "statuses") {
+    renderStatusView();
+    return;
+  }
   var found = results();
   var grid = $("#itemGrid");
+  grid.classList.remove("status-grid", "status-detail-grid");
   grid.replaceChildren();
   $("#viewTitle").textContent = activeSection;
   $("#resultCount").textContent = countText(found.length);
@@ -238,6 +376,119 @@ function renderItems() {
   $("#emptyState").hidden = found.length !== 0;
   grid.hidden = found.length === 0;
   if (found.length) renderContent(found, grid);
+}
+function statusCount(n) {
+  if (n % 10 === 1 && n % 100 !== 11) return n + " статус";
+  if ([2,3,4].includes(n % 10) && ![12,13,14].includes(n % 100)) return n + " статуса";
+  return n + " статусов";
+}
+function statusIcon(status) {
+  var img = document.createElement("img");
+  img.src = iconsBase + status.icon;
+  img.alt = "";
+  img.width = 48;
+  img.height = 48;
+  img.className = "status-icon";
+  return img;
+}
+function statusLink(status) {
+  var a = node("a", "status-link");
+  a.href = statusUrl(status.id);
+  a.dataset.status = status.id;
+  a.append(statusIcon(status), node("span", "", status.name));
+  return a;
+}
+function statusRelations(parent, status) {
+  if (!status.relations.length) {
+    parent.append(node("p", "status-muted", "В описании карты связи с другими статусами не указаны."));
+    return;
+  }
+  var list = node("div", "status-relations");
+  status.relations.forEach(function(relation) {
+    var related = statusById.get(relation.id);
+    if (!related) return;
+    var row = node("div", "status-relation");
+    row.append(statusLink(related), node("p", "", relation.text));
+    list.append(row);
+  });
+  parent.append(list);
+}
+function makeStatusCard(status) {
+  var card = node("article", "status-card");
+  var toggle = node("button", "status-card-toggle");
+  toggle.type = "button";
+  toggle.dataset.expand = status.id;
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.setAttribute("aria-controls", "relations-" + status.id);
+  var heading = node("span", "status-card-heading");
+  heading.append(statusIcon(status), node("span", "status-card-title", status.name));
+  toggle.append(heading, node("span", "status-kind", status.kind), node("span", "status-description", status.description));
+  var hint = node("span", "status-expand-hint", "Взаимодействия");
+  hint.append(node("span", "status-chevron", "⌄"));
+  toggle.append(hint);
+  card.append(toggle);
+  var panel = node("div", "status-expanded");
+  panel.id = "relations-" + status.id;
+  panel.hidden = true;
+  statusRelations(panel, status);
+  var open = node("a", "status-open", "Открыть статус и предметы →");
+  open.href = statusUrl(status.id);
+  open.dataset.status = status.id;
+  panel.append(open);
+  card.append(panel);
+  return card;
+}
+function renderStatusView() {
+  var grid = $("#itemGrid");
+  grid.replaceChildren();
+  grid.classList.add("status-grid");
+  grid.classList.toggle("status-detail-grid", activeStatus !== "all");
+  var query = normalize($("#searchInput").value);
+  $("#activeFilter").textContent = query ? "Поиск: «" + $("#searchInput").value.trim() + "»" : "";
+  $("#clearSearch").hidden = !query;
+  if (activeStatus === "all") {
+    var found = statuses.filter(function(status) {
+      return !query || normalize([status.name, status.kind, status.description].concat(status.details).join(" ")).includes(query);
+    });
+    $("#viewTitle").textContent = "Все статусы";
+    $("#resultCount").textContent = statusCount(found.length);
+    $("#emptyState").hidden = found.length !== 0;
+    grid.hidden = !found.length;
+    var group = "";
+    found.forEach(function(status) {
+      if (status.group !== group) {
+        grid.append(sectionDivider(status.group));
+        group = status.group;
+      }
+      grid.append(makeStatusCard(status));
+    });
+    return;
+  }
+  var status = statusById.get(activeStatus);
+  if (!status) return;
+  $("#viewTitle").textContent = status.name;
+  $("#emptyState").hidden = true;
+  grid.hidden = false;
+  var items = status.items.map(function(id) { return itemById.get(id); }).filter(Boolean);
+  if (query) items = items.filter(function(item) {
+    return normalize([item.name, item.bonus, item.effect].join(" ")).includes(query);
+  });
+  $("#resultCount").textContent = countText(items.length) + " в связях";
+  var detailPanel = node("section", "status-detail");
+  var top = node("div", "status-detail-head");
+  top.append(statusIcon(status), node("span", "status-kind", status.kind));
+  detailPanel.append(top, node("h3", "status-detail-title", status.name), node("p", "status-detail-description", status.description));
+  var list = node("ul", "status-facts");
+  status.details.forEach(function(fact) { list.append(node("li", "", fact)); });
+  detailPanel.append(list, node("h4", "status-subtitle", "Взаимодействия"));
+  statusRelations(detailPanel, status);
+  grid.append(detailPanel);
+  var label = node("div", "status-items-heading");
+  label.append(node("h3", "", "Связанные предметы"), node("p", "", "Предметы, в описаниях которых упоминается этот статус или сопротивление ему."));
+  grid.append(label);
+  if (!items.length) {
+    grid.append(node("p", "status-no-items", query ? "По этому запросу предметы не найдены." : "В каталоге нет предметов с прямым упоминанием этого статуса."));
+  } else items.forEach(function(item) { grid.append(makeCard(item)); });
 }
 function renderContent(found, grid) {
   if (["Особые", "Артефакты", "Праздничные", "Искажения"].includes(activeSection)) {
@@ -474,6 +725,14 @@ function showItem(id, updateUrl) {
   if (item.bonus) detail(content, ["Самоцветы", "Базовые", "Квестовые"].includes(item.section) ? "Характеристики" : "Бонусы", item.bonus);
   else if (["Базовые", "Квестовые"].includes(item.section)) detail(content, "Характеристики", "Статические бонусы в описании карты не указаны.");
   if (item.effect) detail(content, "Эффекты и описание", item.effect);
+  if (statusesByItem.has(id)) {
+    var statusPanel = node("section", "related-panel");
+    statusPanel.append(node("h3", "detail-label", "Связанные статусы"));
+    var statusLinks = node("div", "status-link-list");
+    statusesByItem.get(id).forEach(function(status) { statusLinks.append(statusLink(status)); });
+    statusPanel.append(statusLinks);
+    content.append(statusPanel);
+  }
   if (item.note) detail(content, "Примечание к данным карты", item.note);
   if (!item.bonus && !item.effect) detail(content, "Описание", "");
   if (item.gold !== null && item.gold !== "" && item.gold !== undefined) {
