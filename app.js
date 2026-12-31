@@ -19,6 +19,29 @@ function node(tag, className, text) {
   return el;
 }
 function clean(value) { return String(value == null ? "" : value).trim(); }
+function applyTheme(theme, save) {
+  var dark = theme !== "light";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  var toggle = $("#themeToggle");
+  if (toggle) {
+    var label = dark ? "Светлая тема" : "Тёмная тема";
+    $(".theme-label", toggle).textContent = label;
+    toggle.setAttribute("aria-label", "Включить " + (dark ? "светлую" : "тёмную") + " тему");
+    toggle.title = label;
+  }
+  var meta = $('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", dark ? "#111a20" : "#f4f3ed");
+  if (save) {
+    try { localStorage.setItem("ud-theme", dark ? "dark" : "light"); } catch (_) {}
+  }
+}
+applyTheme(document.documentElement.dataset.theme, false);
+$("#themeToggle").addEventListener("click", function() {
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
+});
+window.addEventListener("storage", function(event) {
+  if (event.key === "ud-theme") applyTheme(event.newValue, false);
+});
 function normalize(value) {
   return clean(value).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("ru");
 }

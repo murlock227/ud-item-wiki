@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111a20">
+  <script>
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem("ud-theme") === "light" ? "light" : "dark";
+    } catch (_) {
+      document.documentElement.dataset.theme = "dark";
+    }
+  </script>
   <meta name="description" content="Вики предметов карты UD. Поиск по 478 предметам, разделам, характеристикам и способностям.">
   <title>Атлас предметов UD</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
@@ -17,6 +24,11 @@
       <span class="brand-copy"><strong>АРХИВ UD</strong><small>ПОЛЕВОЙ СПРАВОЧНИК</small></span>
     </a>
     <div class="topbar-note"><span class="live-dot"></span> Открытая база предметов</div>
+    <button id="themeToggle" class="theme-toggle" type="button" aria-label="Включить светлую тему">
+      <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"></path></svg>
+      <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.5A9 9 0 0 1 8.5 4a9 9 0 1 0 11.5 11.5z"></path></svg>
+      <span class="theme-label">Светлая тема</span>
+    </button>
     <button id="mobileMenu" class="icon-button mobile-menu" type="button" aria-label="Открыть разделы" aria-expanded="false">
       <span></span><span></span><span></span>
     </button>
