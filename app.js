@@ -1,0 +1,539 @@
+var data;
+var activeSection = "Все предметы";
+var activeItem = null;
+var itemById = new Map();
+var chainById = new Map();
+var recipeByResult = new Map();
+var usedInById = new Map();
+var upgradeByResult = new Map();
+var upgradesFromId = new Map();
+var setsByItem = new Map();
+var iconsBase = "./";
+var sortableSections = new Set(["Особые", "Артефакты", "Базовые", "Квестовые", "Ритуальные", "Самоцветы"]);
+var glyphs = ["◈", "✧", "⇢", "⟡", "✦", "⌖", "❖", "◉", "◇", "↗"];
+function $(selector, root) { return (root || document).querySelector(selector); }
+function node(tag, className, text) {
+  var el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function clean(value) { return String(value == null ? "" : value).trim(); }
+function normalize(value) {
+  return clean(value).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("ru");
+}
+function countText(n) {
+  if (n % 10 === 1 && n % 100 !== 11) return n + " предмет";
+  if ([2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)) return n + " предмета";
+  return n + " предметов";
+}
+
+fetch("./data/items.json").then(function(response) {
+  if (!response.ok) throw new Error("Не удалось загрузить каталог.");
+  return response.json();
+}).then(function(json) {
+  data = json;
+  data.items.forEach(function(item, index) {
+    item.sourceIndex = index;
+    itemById.set(item.id, item);
+  });
+  data.chains.forEach(function(chain) {
+    chain.items.forEach(function(id, index) {
+      if (!chainById.has(id)) chainById.set(id, []);
+      chainById.get(id).push({ chain: chain, index: index });
+    });
+  });
+  (data.recipes || []).forEach(function(recipe) {
+    recipeByResult.set(recipe.result, recipe);
+    recipe.ingredients.forEach(function(ingredient) {
+      if (!usedInById.has(ingredient.id)) usedInById.set(ingredient.id, []);
+      usedInById.get(ingredient.id).push({ id: recipe.result, quantity: ingredient.quantity });
+    });
+  });
+  (data.artifactUpgrades || []).forEach(function(upgrade) {
+    upgradeByResult.set(upgrade.result, upgrade.source);
+    if (!upgradesFromId.has(upgrade.source)) upgradesFromId.set(upgrade.source, []);
+    upgradesFromId.get(upgrade.source).push({ id: upgrade.result });
+  });
+  (data.sets || []).forEach(function(set) {
+    set.members.forEach(function(member) {
+      if (!setsByItem.has(member.id)) setsByItem.set(member.id, []);
+      setsByItem.get(member.id).push({ set: set, weight: member.weight });
+    });
+  });
+  readLocation();
+  drawNavigation();
+  updateSortControl();
+  renderItems();
+  bindControls();
+  readHash();
+}).catch(function(error) {
+  $("#itemGrid").replaceChildren(node("p", "load-error", error.message));
+});
+
+function drawNavigation() {
+  var nav = $("#sectionNav");
+  nav.replaceChildren();
+  var entries = [{ name: "Все предметы", n: data.items.length }].concat(data.sections);
+  entries.forEach(function(entry, index) {
+    var link = node("a", "nav-link" + (activeSection === entry.name ? " active" : ""));
+    link.href = entry.name === "Все предметы" ? "./" : "?section=" + encodeURIComponent(entry.name);
+    link.dataset.section = entry.name;
+    link.setAttribute("aria-current", activeSection === entry.name ? "page" : "false");
+    link.append(node("span", "nav-glyph", index === 0 ? "⌂" : glyphs[(index - 1) % glyphs.length]));
+    link.append(node("span", "", entry.name));
+    link.append(node("span", "nav-count", String(entry.n)));
+    nav.append(link);
+  });
+}
+
+function readLocation() {
+  var params = new URLSearchParams(window.location.search);
+  var requested = params.get("section");
+  if (requested && data.sections.some(function(section) { return section.name === requested; })) activeSection = requested;
+  $("#searchInput").value = params.get("q") || "";
+}
+function syncLocation() {
+  if (window.location.protocol === "file:") return;
+  var params = new URLSearchParams();
+  if (activeSection !== "Все предметы") params.set("section", activeSection);
+  if ($("#searchInput").value.trim()) params.set("q", $("#searchInput").value.trim());
+  var query = params.toString();
+  history.replaceState(null, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+}
+function bindControls() {
+  $("#searchInput").addEventListener("input", function() { renderItems(); syncLocation(); });
+  $("#sortSelect").addEventListener("change", renderItems);
+  $("#sectionNav").addEventListener("click", function(event) {
+    var link = event.target.closest("[data-section]");
+    if (!link) return;
+    event.preventDefault();
+    activeSection = link.dataset.section;
+    drawNavigation();
+    updateSortControl();
+    renderItems();
+    syncLocation();
+    closeMenu();
+  });
+  $("#clearSearch").addEventListener("click", clearSearch);
+  $("#emptyReset").addEventListener("click", clearSearch);
+  $("#mobileMenu").addEventListener("click", toggleMenu);
+  $("#mobileShade").addEventListener("click", closeMenu);
+  $("#closeDialog").addEventListener("click", closeDialog);
+  $("#itemDialog").addEventListener("click", function(event) {
+    if (event.target === $("#itemDialog")) closeDialog();
+  });
+  $("#dialogContent").addEventListener("click", function(event) {
+    var button = event.target.closest("[data-open-item]");
+    if (button) showItem(button.dataset.openItem, true);
+  });
+  window.addEventListener("hashchange", readHash);
+  window.addEventListener("keydown", function(event) {
+    if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+      event.preventDefault();
+      $("#searchInput").focus();
+    }
+    if (event.key === "Escape") closeMenu();
+  });
+}
+function clearSearch() {
+  $("#searchInput").value = "";
+  renderItems();
+  syncLocation();
+  $("#searchInput").focus();
+}
+function toggleMenu() {
+  var open = !$("#sidebar").classList.contains("open");
+  $("#sidebar").classList.toggle("open", open);
+  $("#mobileShade").classList.toggle("open", open);
+  $("#mobileMenu").setAttribute("aria-expanded", String(open));
+}
+function closeMenu() {
+  $("#sidebar").classList.remove("open");
+  $("#mobileShade").classList.remove("open");
+  $("#mobileMenu").setAttribute("aria-expanded", "false");
+}
+function results() {
+  var query = normalize($("#searchInput").value);
+  var found = data.items.filter(function(item) {
+    var inSection = activeSection === "Все предметы" || item.section === activeSection;
+    var matches = !query || normalize([item.name, item.section, item.category, item.bonus, item.effect].join(" ")).includes(query);
+    return inSection && matches;
+  });
+  var mode = $("#sortSelect").value;
+  if (sortableSections.has(activeSection) && mode === "rarity-desc") {
+    found.sort(function(a, b) { return rarityRank(b) - rarityRank(a) || a.sourceIndex - b.sourceIndex; });
+  } else if (sortableSections.has(activeSection) && mode === "rarity-asc") {
+    found.sort(function(a, b) { return rarityRank(a) - rarityRank(b) || a.sourceIndex - b.sourceIndex; });
+  } else {
+    found.sort(function(a, b) { return a.sourceIndex - b.sourceIndex; });
+  }
+  return found;
+}
+function updateSortControl() {
+  var enabled = sortableSections.has(activeSection);
+  $("#sortWrap").hidden = !enabled;
+  if (enabled && !["rarity-desc", "rarity-asc"].includes($("#sortSelect").value)) {
+    $("#sortSelect").value = "rarity-asc";
+  }
+}
+function rarityRank(item) {
+  if (!item) return 0;
+  var category = clean(item.category);
+  if (item.section === "Особые") {
+    var special = category.match(/\((\d+)(\+{0,2})\s*ур\./i);
+    return special ? Number(special[1]) * 10 + special[2].length : 0;
+  }
+  if (item.section === "Артефакты") {
+    var artifact = category.match(/\((\d+)\s*ур\./i);
+    return artifact ? Number(artifact[1]) : 0;
+  }
+  if (item.section === "Базовые") {
+    return ({ "Обычный": 1, "Редкий": 2, "Уникальный": 3, "Легендарный": 4, "Закаленный": 5 })[category] || 0;
+  }
+  if (item.section === "Квестовые") {
+    var quest = category.match(/\[(\d+)\/2\]/);
+    if (quest) return Number(quest[1]);
+    if (category === "Реликвия") return 3;
+    if (category === "Совершенный") return 4;
+    return 0;
+  }
+  if (item.section === "Самоцветы") {
+    return ({ "Самоцвет": 1, "Очищенный самоцвет": 2, "Серьги": 3 })[category] || 0;
+  }
+  return 0;
+}
+function renderItems() {
+  if (!data) return;
+  var found = results();
+  var grid = $("#itemGrid");
+  grid.replaceChildren();
+  $("#viewTitle").textContent = activeSection;
+  $("#resultCount").textContent = countText(found.length);
+  $("#activeFilter").textContent = $("#searchInput").value.trim() ? "Поиск: «" + $("#searchInput").value.trim() + "»" : "";
+  $("#clearSearch").hidden = !$("#searchInput").value.trim();
+  $("#emptyState").hidden = found.length !== 0;
+  grid.hidden = found.length === 0;
+  if (found.length) renderContent(found, grid);
+}
+function renderContent(found, grid) {
+  if (["Особые", "Артефакты", "Праздничные", "Искажения"].includes(activeSection)) {
+    renderCategoryGroups(found, grid);
+    return;
+  }
+  if (activeSection === "Базовые") {
+    renderSequenceRows(found, grid, function(chain) { return chain.id.indexOf("basic-") === 0 || chain.id.indexOf("extra-") === 0; }, 4, "Улучшение");
+    return;
+  }
+  if (activeSection === "Квестовые") {
+    renderSequenceRows(found, grid, function(chain) { return chain.id.indexOf("quest-") === 0; }, 4, "Квестовая цепочка");
+    return;
+  }
+  if (activeSection === "Самоцветы") {
+    renderSequenceRows(found, grid, function(chain) { return chain.id.indexOf("gem-") === 0; }, 3, "Линия самоцвета");
+    return;
+  }
+  if (activeSection === "Преломы") {
+    renderSequenceRows(found, grid, function(chain) { return chain.id.indexOf("refraction-") === 0; }, 3, "Цикл преломления");
+    return;
+  }
+  if (activeSection === "Ритуальные") {
+    renderSequenceRows(found, grid, function(chain) { return chain.id === "ritual-order"; }, 4, "Очередь алтаря");
+    return;
+  }
+  found.forEach(function(item) { grid.append(makeCard(item)); });
+}
+function categoryHeading(item) {
+  var category = clean(item.category);
+  if (item.section === "Особые") {
+    var special = category.match(/Особый\s*\(([^)]+)\)/i);
+    return special ? "Особые " + special[1] : category;
+  }
+  if (item.section === "Артефакты") {
+    var artifact = category.match(/Артефакт\s*\(([^)]+)\)/i);
+    return artifact ? "Артефакты " + artifact[1] : category;
+  }
+  if (item.section === "Праздничные") {
+    return ({ "Новогодний": "Новогодние", "Пасхальный": "Пасхальные", "Хэллоуин": "Хэллоуинские" })[category] || category;
+  }
+  if (item.section === "Искажения") return "Искажения";
+  return category || item.section;
+}
+function sectionDivider(label) {
+  var divider = node("div", "section-divider");
+  divider.append(node("span", "section-divider-label", label));
+  divider.append(node("span", "section-divider-line"));
+  return divider;
+}
+function renderCategoryGroups(found, grid) {
+  var groups = new Map();
+  found.forEach(function(item) {
+    var label = categoryHeading(item);
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(item);
+  });
+  groups.forEach(function(items, label) {
+    grid.append(sectionDivider(label));
+    items.forEach(function(item) { grid.append(makeCard(item)); });
+  });
+}
+function renderSequenceRows(found, grid, predicate, maxCards, prefix) {
+  var matching = new Set(found.map(function(item) { return item.id; }));
+  var chains = data.chains.filter(predicate).filter(function(chain) {
+    return chain.items.some(function(id) { return matching.has(id); });
+  });
+  var mode = $("#sortSelect").value;
+  if (sortableSections.has(activeSection) && mode !== "source") {
+    chains.sort(function(a, b) {
+      function bestRank(chain) {
+        return Math.max.apply(null, chain.items.map(function(id) { return rarityRank(itemById.get(id)); }));
+      }
+      var delta = bestRank(a) - bestRank(b);
+      if (delta) return mode === "rarity-desc" ? -delta : delta;
+      var firstA = itemById.get(a.items[0]);
+      var firstB = itemById.get(b.items[0]);
+      return (firstA ? firstA.sourceIndex : 0) - (firstB ? firstB.sourceIndex : 0);
+    });
+  }
+  var covered = new Set();
+  chains.forEach(function(chain, index) {
+    var items = chain.items.map(function(id) { return itemById.get(id); }).filter(function(item) {
+      return item && item.section === activeSection;
+    });
+    if (!items.length) return;
+    var row = node("section", "sequence-row" + (maxCards === 3 ? " sequence-row-three" : ""));
+    var heading = node("div", "sequence-heading");
+    heading.append(node("span", "sequence-kicker", prefix + " " + String(index + 1).padStart(2, "0")));
+    heading.append(node("span", "sequence-name", items[0].name + (items.length > 1 ? " → " + items[items.length - 1].name : "")));
+    heading.append(node("span", "sequence-heading-line"));
+    row.append(heading);
+    var track = node("div", "sequence-cards");
+    track.style.setProperty("--sequence-columns", String(Math.min(maxCards, items.length)));
+    items.forEach(function(item) {
+      covered.add(item.id);
+      track.append(makeCard(item));
+    });
+    row.append(track);
+    grid.append(row);
+  });
+  var loose = found.filter(function(item) { return !covered.has(item.id); });
+  if (loose.length) {
+    grid.append(sectionDivider("Отдельные предметы"));
+    loose.forEach(function(item) { grid.append(makeCard(item)); });
+  }
+}
+function makeCard(item) {
+  var card = node("button", "item-card" + (usedInById.has(item.id) ? " craft-component" : ""));
+  card.type = "button";
+  card.setAttribute("aria-label", "Открыть предмет: " + item.name);
+  card.addEventListener("click", function() { showItem(item.id, true); });
+  var top = node("span", "card-top");
+  var tile = node("span", "card-icon");
+  var image = document.createElement("img");
+  image.src = iconsBase + item.icon;
+  image.alt = "";
+  image.width = 44;
+  image.height = 44;
+  image.loading = "lazy";
+  tile.append(image);
+  var heading = node("span", "card-heading");
+  heading.append(node("span", "card-kicker", item.section));
+  heading.append(node("span", "card-name", item.name));
+  top.append(tile, heading);
+  card.append(top);
+  if (item.bonus) {
+    var showStats = ["Самоцветы", "Базовые", "Квестовые"].includes(item.section);
+    var bonus = showStats ? "Характеристики: " + item.bonus : item.bonus;
+    card.append(node("span", "card-bonus" + (item.section === "Самоцветы" ? " gem-characteristic" : ""), bonus));
+  } else if (["Базовые", "Квестовые"].includes(item.section)) {
+    card.append(node("span", "card-bonus", "Статические бонусы не указаны"));
+  }
+  if (item.effect) {
+    var effect = item.effect.replace(/^(Способности|Способность|Модификатор|Особенность):\s*/i, "");
+    card.append(node("span", "card-effect", effect));
+  }
+  (setsByItem.get(item.id) || []).forEach(function(link) {
+    card.append(node("span", "card-set", "Комплект «" + link.set.name + "»" + (link.weight > 1 ? " · 2 предмета" : "")));
+  });
+  var foot = node("span", "card-foot");
+  foot.append(node("span", "card-class", item.category));
+  if (usedInById.has(item.id)) {
+    var forge = node("span", "forge-badge");
+    forge.title = "Компонент крафта артефакта";
+    var hammer = document.createElement("img");
+    hammer.src = "./assets/forge.svg";
+    hammer.alt = "";
+    forge.append(hammer, node("span", "", "Крафт"));
+    foot.append(forge);
+  }
+  if (Number(item.gold) > 0) foot.append(node("span", "card-cost", Number(item.gold).toLocaleString("ru-RU") + " зол."));
+  var membership = chainById.get(item.id);
+  if (membership && ["upgrade", "queue"].includes(membership[0].chain.kind)) {
+    var position = membership[0].index + 1;
+    var total = membership[0].chain.items.length;
+    var marker = node("span", "card-order-mark");
+    marker.append(node("span", "chain-index", position + " / " + total + " этап"));
+    if (item.section === "Ритуальные") {
+      var arrow = node("span", "ritual-arrow", "→");
+      arrow.setAttribute("aria-hidden", "true");
+      marker.append(arrow);
+    }
+    foot.append(marker);
+  }
+  card.append(foot);
+  return card;
+}
+function detail(parent, label, value) {
+  var block = node("section", "detail-block");
+  block.append(node("h3", "detail-label", label));
+  block.append(node("p", "detail-copy" + (value ? "" : " empty"), value || "Нет данных"));
+  parent.append(block);
+}
+function addRelated(parent, label, entries, note) {
+  var valid = entries.filter(function(entry) { return itemById.has(entry.id); });
+  if (!valid.length) return;
+  var panel = node("section", "related-panel");
+  panel.append(node("h3", "detail-label", label));
+  if (note) panel.append(node("p", "chain-note", note));
+  var grid = node("div", "related-grid");
+  valid.forEach(function(entry) {
+    var item = itemById.get(entry.id);
+    var button = node("button", "related-item");
+    button.type = "button";
+    button.dataset.openItem = item.id;
+    var image = document.createElement("img");
+    image.src = iconsBase + item.icon;
+    image.alt = "";
+    button.append(image, node("span", "", item.name + (entry.quantity > 1 ? " ×" + entry.quantity : "")));
+    grid.append(button);
+  });
+  panel.append(grid);
+  parent.append(panel);
+}
+function addSetDetails(parent, link) {
+  var set = link.set;
+  var panel = node("section", "related-panel set-panel");
+  panel.append(node("h3", "detail-label", "Бонусы комплекта «" + set.name + "»"));
+  if (link.weight > 1) panel.append(node("p", "chain-note", "Этот предмет считается за два предмета комплекта."));
+  var list = node("div", "set-bonuses");
+  set.bonuses.forEach(function(bonus) {
+    var row = node("div", "set-bonus");
+    row.append(node("strong", "", bonus.count + " предм."), node("span", "", bonus.text));
+    list.append(row);
+  });
+  panel.append(list);
+  parent.append(panel);
+  addRelated(parent, "Предметы комплекта «" + set.name + "»",
+    set.members.filter(function(member) { return member.id !== activeItem.id; }));
+}
+function showItem(id, updateUrl) {
+  var item = itemById.get(id);
+  if (!item) return;
+  activeItem = item;
+  var root = $("#dialogContent");
+  root.replaceChildren();
+  var hero = node("div", "dialog-hero");
+  var frame = node("div", "dialog-image");
+  var image = document.createElement("img");
+  image.src = iconsBase + item.icon;
+  image.alt = item.name;
+  image.width = 72;
+  image.height = 72;
+  frame.append(image);
+  var heading = node("div", "dialog-heading");
+  heading.append(node("div", "dialog-label", item.section));
+  var title = node("h2", "", item.name);
+  title.id = "dialogTitle";
+  heading.append(title, node("div", "dialog-class", item.category));
+  hero.append(frame, heading);
+  root.append(hero);
+  var content = node("div", "detail-content");
+  if (item.bonus) detail(content, ["Самоцветы", "Базовые", "Квестовые"].includes(item.section) ? "Характеристики" : "Бонусы", item.bonus);
+  else if (["Базовые", "Квестовые"].includes(item.section)) detail(content, "Характеристики", "Статические бонусы в описании карты не указаны.");
+  if (item.effect) detail(content, "Эффекты и описание", item.effect);
+  if (item.note) detail(content, "Примечание к данным карты", item.note);
+  if (!item.bonus && !item.effect) detail(content, "Описание", "");
+  if (item.gold !== null && item.gold !== "" && item.gold !== undefined) {
+    content.append(node("div", "detail-price", Number(item.gold).toLocaleString("ru-RU") + " золота"));
+  }
+  var recipe = recipeByResult.get(id);
+  if (recipe) addRelated(content, "Состав артефакта", recipe.ingredients);
+  if (usedInById.has(id)) addRelated(content, "Используется в крафте артефактов", usedInById.get(id));
+  if (upgradeByResult.has(id)) addRelated(content, "Получение превращением", [{ id: upgradeByResult.get(id) }]);
+  if (upgradesFromId.has(id)) addRelated(content, "Превращается в артефакт", upgradesFromId.get(id));
+  var targets = (data.scrollTargets || {})[id];
+  var targetNotes = {
+    plcl: "Для создания артефакта из двух свитков нужны два одинаковых свитка.",
+    tbsm: "Для создания артефакта из двух свитков нужны два одинаковых свитка.",
+    I00D: "Объединяет два одинаковых очищенных самоцвета.",
+    rhe3: "Объединяет три одинаковых самоцвета."
+  };
+  if (targets) addRelated(content, "На какие предметы применяется", targets.map(function(target) { return { id: target }; }), targetNotes[id]);
+  (setsByItem.get(id) || []).forEach(function(link) { addSetDetails(content, link); });
+  (chainById.get(item.id) || []).forEach(function(link) {
+    addChain(content, link.chain, item.id);
+  });
+  var neighbors = data.items.filter(function(x) { return x.section === item.section; }).sort(function(a, b) { return a.sourceIndex - b.sourceIndex; });
+  var position = neighbors.findIndex(function(x) { return x.id === item.id; });
+  if (neighbors.length > 1) {
+    var footer = node("div", "dialog-prevnext");
+    footer.append(navButton("← " + neighbors[(position - 1 + neighbors.length) % neighbors.length].name,
+      neighbors[(position - 1 + neighbors.length) % neighbors.length].id));
+    footer.append(navButton(neighbors[(position + 1) % neighbors.length].name + " →",
+      neighbors[(position + 1) % neighbors.length].id));
+    content.append(footer);
+  }
+  root.append(content);
+  if (!$("#itemDialog").open) $("#itemDialog").showModal();
+  $("#itemDialog").scrollTop = 0;
+  if (updateUrl && window.location.protocol !== "file:" && window.location.hash !== "#item=" + id) {
+    history.replaceState(null, "", window.location.pathname + window.location.search + "#item=" + id);
+  }
+}
+function navButton(label, id) {
+  var button = node("button", "", label);
+  button.type = "button";
+  button.dataset.openItem = id;
+  return button;
+}
+function addChain(parent, chain, currentId) {
+  var panel = node("section", "chain-panel");
+  panel.append(node("h3", "detail-label", chain.label));
+  if (chain.note) panel.append(node("p", "chain-note", chain.note));
+  var track = node("div", "chain-track");
+  chain.items.forEach(function(id, index) {
+    var item = itemById.get(id);
+    if (!item) return;
+    var step = node("button", "chain-step" + (id === currentId ? " current" : ""));
+    step.type = "button";
+    step.dataset.openItem = id;
+    var image = document.createElement("img");
+    image.src = iconsBase + item.icon;
+    image.alt = "";
+    image.width = 34;
+    image.height = 34;
+    var copy = node("span", "chain-step-copy");
+    var prefix = chain.kind === "queue" ? "Очередь " : chain.kind === "cycle" ? "Порядок " : "Этап ";
+    copy.append(node("small", "", prefix + (index + 1)), node("strong", "", item.name));
+    step.append(image, copy);
+    track.append(step);
+  });
+  panel.append(track);
+  parent.append(panel);
+}
+function closeDialog() {
+  if ($("#itemDialog").open) $("#itemDialog").close();
+  activeItem = null;
+  if (window.location.protocol !== "file:" && window.location.hash.startsWith("#item=")) {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+}
+function readHash() {
+  var match = window.location.hash.match(/^#item=([A-Za-z0-9_]+)$/);
+  if (!match) {
+    if ($("#itemDialog").open) $("#itemDialog").close();
+    activeItem = null;
+    return;
+  }
+  if (itemById.has(match[1])) showItem(match[1], false);
+}

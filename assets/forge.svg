@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Кузница">
+  <g stroke="#e8c68b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#a87942" d="M17 13l2.5 2.5-8 10-2.5-2.2z"/>
+    <path fill="#87969b" d="M12 6l4-3 8 7-3 4-3-2-2 2-4-3 2-3z"/>
+    <path fill="#75858b" d="M4 22h24l-3 3h-5l1 3H10l1-3H7z"/>
+    <path fill="none" d="M8 20l-2-2m5 0-1-3m16 5 2-2"/>
+  </g>
+</svg>
