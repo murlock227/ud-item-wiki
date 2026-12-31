@@ -190,7 +190,7 @@ function refreshView() {
     $("#introTitle").append("Справочник", document.createElement("br"), node("em", "", "статусов"));
     $("#introText").textContent = "Действие статусов, их взаимодействия и связанные предметы.";
   } else {
-    $("#introTitle").append("Атлас", document.createElement("br"), node("em", "", "предметовdd"));
+    $("#introTitle").append("Атлас", document.createElement("br"), node("em", "", "предметов"));
     $("#introText").textContent = "Бонусы, способности и пути улучшения собраны в одном месте.";
   }
   $("#catalogLabel").textContent = isStatus ? "СПРАВОЧНИК" : "КАТАЛОГ";
